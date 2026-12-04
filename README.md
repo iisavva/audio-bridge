@@ -128,7 +128,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -OutputPath 
 | `AudioMixer.cs` | Управление громкостью и отключением звука отдельной аудиосессии телефона. |
 | `PhoneAmplifier.cs` | Усиление 101–200% через AudioGraph и восстановление исходного воспроизведения. |
 | `NativePhoneCapture.cs` | Захват скрытого A2DP-входа выбранного телефона через Windows Core Audio. |
-| `build.ps1` | Сборка приложения средствами Windows. |
+| `build.ps1` | Сборка приложения средствами Windows; встраивает `AudioBridge.ico` в EXE. |
+| `AudioBridge.ico` | Значок приложения для EXE и ярлыков. |
+| `tools/MakeIcon.ps1` | Пересоздаёт `AudioBridge.ico` из кода рисования значка в `Theme.cs`; после него нужна повторная сборка. |
 | `tools/Probe.cs` | Диагностика обнаружения совместимых Bluetooth-источников. |
 | `tools/MixerProbe.cs` | Чтение уровней и состояния аудиосессий Windows. |
 | `tests/Program.cs` | Проверки восстановления соединения с имитацией ошибок, выбора источника и усиления на синтетических аудиоданных. |
