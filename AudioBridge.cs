@@ -102,15 +102,16 @@ namespace AudioBridge
 
     sealed class BridgeForm : Form
     {
-        readonly ComboBox phones = new ComboBox();
-        readonly Button connect = new Button();
-        readonly Button stop = new Button();
-        readonly Button refresh = new Button();
+        readonly ThemedCombo phones = new ThemedCombo();
+        readonly FlatButton connect = new FlatButton();
+        readonly FlatButton stop = new FlatButton();
+        readonly FlatButton refresh = new FlatButton();
+        readonly FlatButton themeButton = new FlatButton();
         readonly Label output = new Label();
-        readonly Label status = new Label();
-        readonly CheckBox reconnect = new CheckBox();
+        readonly StatusPill status = new StatusPill();
+        readonly ToggleSwitch reconnect = new ToggleSwitch();
         readonly TextBox log = new TextBox();
-        readonly TrackBar phoneVolume = new TrackBar();
+        readonly VolumeSlider phoneVolume = new VolumeSlider();
         readonly Label phonePercent = new Label();
         readonly Label volumeHint = new Label();
         readonly NotifyIcon tray = new NotifyIcon();
@@ -145,55 +146,96 @@ namespace AudioBridge
             receiver = new PhoneReceiver(id => new WindowsPlaybackLink(id), Post, AddLog, () => DateTime.UtcNow);
             receiver.StateChanged += ReceiverStateChanged;
             DiagnosticLog.Write("Audio Bridge: запуск приёмника.");
-            Text = "Audio Bridge — звук ПК и Android";
-            Font = new Font("Segoe UI", 10F);
+            Theme.Load();
+            Text = "Audio Bridge";
+            Font = new Font(Theme.UiFont, 10F);
             AutoScaleMode = AutoScaleMode.Font;
             ClientSize = new Size(720, 740);
-            MinimumSize = new Size(700, 740);
+            MinimumSize = new Size(660, 680);
             StartPosition = FormStartPosition.CenterScreen;
-            BackColor = Color.FromArgb(248, 249, 251);
-            Icon = SystemIcons.Application;
+            Icon = AppIcon.Create(32);
 
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(22), ColumnCount = 1, RowCount = 10 };
-            for (int i = 0; i < 9; i++) layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20, 14, 20, 8), ColumnCount = 1, RowCount = 5 };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            for (int i = 0; i < 4; i++) layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             Controls.Add(layout);
-            layout.Controls.Add(Label("Звук ПК и телефона вместе", 20, FontStyle.Bold, 46));
-            layout.Controls.Add(Label("Android → Bluetooth → ПК → наушники или колонки", 11, FontStyle.Regular, 32));
 
+            // Header: logo, name, route and the two window-level actions.
+            var header = new TableLayoutPanel { Dock = DockStyle.Top, Height = 56, ColumnCount = 3, RowCount = 1, Margin = new Padding(0, 0, 0, 14) };
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 60));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            header.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            header.Controls.Add(new LogoBox { Size = new Size(46, 46), Margin = new Padding(0, 5, 14, 5) }, 0, 0);
+            var titles = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = new Padding(0) };
+            titles.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            titles.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+            titles.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            var title = MakeLabel("Audio Bridge", 15, true, 32, null);
+            title.Dock = DockStyle.Fill;
+            title.TextAlign = ContentAlignment.BottomLeft;
+            titles.Controls.Add(title, 0, 0);
+            var route = MakeLabel("Android → Bluetooth → ПК → наушники или колонки", 9.5F, false, 22, "muted");
+            route.Dock = DockStyle.Fill;
+            titles.Controls.Add(route, 0, 1);
+            header.Controls.Add(titles, 1, 0);
+            var corner = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Anchor = AnchorStyles.Right, Margin = new Padding(0) };
+            var help = new FlatButton { Kind = ButtonKind.Icon, Text = "", Font = new Font(Theme.IconFont, 12F), Size = new Size(36, 36), Margin = new Padding(0, 0, 4, 0), AccessibleName = "Как подключить телефон" };
+            help.Click += delegate { using (var dialog = new HelpForm()) dialog.ShowDialog(this); };
+            themeButton.Kind = ButtonKind.Icon;
+            themeButton.Font = new Font(Theme.IconFont, 12F);
+            themeButton.Size = new Size(36, 36);
+            themeButton.Margin = new Padding(0);
+            themeButton.Click += delegate { Theme.Toggle(); };
+            var tips = new ToolTip();
+            tips.SetToolTip(help, "Как подключить телефон");
+            tips.SetToolTip(themeButton, "Светлая или тёмная тема");
+            corner.Controls.Add(help);
+            corner.Controls.Add(themeButton);
+            header.Controls.Add(corner, 2, 0);
+            layout.Controls.Add(header);
+
+            // Output card.
+            var outputCard = new Card { Dock = DockStyle.Top, AutoSize = true };
+            outputCard.Controls.Add(Caption("ВЫХОД ЗВУКА"));
             output.AutoSize = false;
             output.Dock = DockStyle.Top;
-            output.Height = 54;
+            output.Height = 44;
+            output.Margin = new Padding(0, 2, 0, 8);
             output.Text = "Выход Windows: проверяю…";
-            layout.Controls.Add(output);
+            outputCard.Controls.Add(output);
+            var settings = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Dock = DockStyle.Top, Margin = new Padding(0) };
+            settings.Controls.Add(LinkButton("Bluetooth Windows", delegate { Open("ms-settings:bluetooth"); }));
+            settings.Controls.Add(LinkButton("Выход звука", delegate { Open("ms-settings:sound"); }));
+            settings.Controls.Add(LinkButton("Звонки: Связь с телефоном", delegate { Open("ms-phone:"); }));
+            outputCard.Controls.Add(settings);
+            layout.Controls.Add(outputCard);
 
-            var settings = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Top, Margin = new Padding(0, 0, 0, 12) };
-            settings.Controls.Add(Button("Bluetooth Windows", delegate { Open("ms-settings:bluetooth"); }));
-            settings.Controls.Add(Button("Выход звука", delegate { Open("ms-settings:sound"); }));
-            settings.Controls.Add(Button("Звонки: Связь с телефоном", delegate { Open("ms-phone:"); }));
-            layout.Controls.Add(settings);
-
-            var source = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Top, ColumnCount = 2, Margin = new Padding(0, 0, 0, 12) };
+            // Phone card: source, actions and volume.
+            var phoneCard = new Card { Dock = DockStyle.Top, AutoSize = true };
+            phoneCard.Controls.Add(Caption("ТЕЛЕФОН"));
+            var source = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Top, ColumnCount = 2, Margin = new Padding(0, 2, 0, 12) };
             source.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             source.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 120));
-            phones.DropDownStyle = ComboBoxStyle.DropDownList;
             phones.Dock = DockStyle.Fill;
-            phones.Margin = new Padding(0, 4, 10, 0);
+            phones.Margin = new Padding(0, 0, 10, 0);
+            phones.Placeholder = "Сопряжённых телефонов нет";
             phones.AccessibleName = "Телефон — источник звука";
             phones.SelectedIndexChanged += delegate { UpdateButtons(); };
             source.Controls.Add(phones, 0, 0);
             refresh.Text = "Обновить";
-            refresh.Height = 34;
             refresh.Dock = DockStyle.Fill;
+            refresh.Margin = new Padding(0);
             refresh.Click += async delegate { await Scan(); };
             source.Controls.Add(refresh, 1, 0);
-            layout.Controls.Add(source);
+            phoneCard.Controls.Add(source);
 
-            var actions = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Top, Margin = new Padding(0, 0, 0, 12) };
+            var actions = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Dock = DockStyle.Top, Margin = new Padding(0, 0, 0, 14) };
+            connect.Kind = ButtonKind.Primary;
+            connect.Font = new Font(Theme.BoldFont, 10F);
             connect.Text = "Принимать звук телефона";
             connect.AutoSize = true;
-            connect.Height = 38;
-            connect.Padding = new Padding(8, 4, 8, 4);
             connect.Click += async delegate
             {
                 var item = phones.SelectedItem as PhoneItem;
@@ -204,37 +246,33 @@ namespace AudioBridge
             };
             stop.Text = "Остановить";
             stop.AutoSize = true;
-            stop.Height = 38;
-            stop.Padding = new Padding(8, 4, 8, 4);
             stop.Click += delegate { Disconnect(); };
             reconnect.Text = "Восстанавливать связь";
             reconnect.Checked = true;
             reconnect.AutoSize = true;
-            reconnect.Margin = new Padding(10, 10, 0, 0);
+            reconnect.Margin = new Padding(8, 4, 0, 0);
             actions.Controls.Add(connect);
             actions.Controls.Add(stop);
             actions.Controls.Add(reconnect);
-            layout.Controls.Add(actions);
+            phoneCard.Controls.Add(actions);
 
-            var volumes = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3, RowCount = 2, Margin = new Padding(0, 0, 0, 8) };
-            volumes.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 185));
+            var volumes = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3, RowCount = 2, Margin = new Padding(0) };
+            volumes.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 96));
             volumes.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            volumes.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 55));
-            volumes.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+            volumes.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 60));
+            volumes.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
             volumes.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
-            volumes.Controls.Add(Label("Телефон", 10, FontStyle.Bold, 30), 0, 0);
-            foreach (var slider in new[] { phoneVolume })
-            {
-                slider.Minimum = 0;
-                slider.Maximum = 200;
-                slider.TickFrequency = 10;
-                slider.TickStyle = TickStyle.None;
-                slider.LargeChange = 5;
-                slider.SmallChange = 1;
-                slider.Dock = DockStyle.Fill;
-                slider.Enabled = false;
-                slider.Margin = new Padding(0);
-            }
+            var volumeTitle = MakeLabel("Громкость", 10, true, 38, null);
+            volumeTitle.Dock = DockStyle.Fill;
+            volumeTitle.TextAlign = ContentAlignment.MiddleLeft;
+            volumes.Controls.Add(volumeTitle, 0, 0);
+            phoneVolume.Minimum = 0;
+            phoneVolume.Maximum = 200;
+            phoneVolume.LargeChange = 5;
+            phoneVolume.SmallChange = 1;
+            phoneVolume.Dock = DockStyle.Fill;
+            phoneVolume.Enabled = false;
+            phoneVolume.Margin = new Padding(0);
             phoneVolume.AccessibleName = "Громкость телефона";
             phoneVolume.ValueChanged += delegate
             {
@@ -257,53 +295,60 @@ namespace AudioBridge
                 if (!volumePending) volumeTimer.Stop();
             };
             phonePercent.Dock = DockStyle.Fill;
-            phonePercent.TextAlign = ContentAlignment.TopRight;
+            phonePercent.Margin = new Padding(0);
+            phonePercent.TextAlign = ContentAlignment.MiddleRight;
+            phonePercent.Font = new Font(Theme.BoldFont, 10F);
+            phonePercent.Tag = "accent";
             phonePercent.Text = "—";
             volumes.Controls.Add(phoneVolume, 1, 0);
             volumes.Controls.Add(phonePercent, 2, 0);
             volumeHint.Text = "Включи воспроизведение на телефоне, чтобы появился его регулятор.";
             volumeHint.Dock = DockStyle.Fill;
-            volumeHint.ForeColor = Color.DimGray;
-            volumeHint.Font = new Font("Segoe UI", 9F);
+            volumeHint.Margin = new Padding(0);
+            volumeHint.Tag = "muted";
+            volumeHint.Font = new Font(Theme.UiFont, 9F);
             volumes.Controls.Add(volumeHint, 0, 1);
             volumes.SetColumnSpan(volumeHint, 3);
-            layout.Controls.Add(volumes);
+            phoneCard.Controls.Add(volumes);
+            layout.Controls.Add(phoneCard);
 
             status.Dock = DockStyle.Top;
-            status.Height = 55;
+            status.Margin = new Padding(0, 0, 0, 12);
+            status.Font = new Font(Theme.BoldFont, 10F);
             status.Text = "Ищу сопряжённые телефоны…";
-            status.Font = new Font(Font, FontStyle.Bold);
             layout.Controls.Add(status);
 
-            layout.Controls.Add(Label(
-                "1. Выбери наушники или колонки как выход звука Windows.\r\n" +
-                "2. На Android выбери этот ПК для «Мультимедиа» в Bluetooth.\r\n" +
-                "3. Запусти звук на телефоне и на ПК.\r\n\r\n" +
-                "Принимается звук, который Android отправляет как мультимедиа.\r\n" +
-                "Звонки — через «Связь с телефоном». Часть сигналов Android может звучать только на телефоне.",
-                10, FontStyle.Regular, 145));
-
+            var logCard = new Card { Dock = DockStyle.Fill, RowCount = 2 };
+            logCard.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            logCard.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            logCard.Controls.Add(Caption("ЖУРНАЛ"));
             log.Multiline = true;
             log.ReadOnly = true;
+            log.BorderStyle = BorderStyle.None;
             log.ScrollBars = ScrollBars.Vertical;
             log.Dock = DockStyle.Fill;
-            log.BackColor = Color.White;
+            log.Margin = new Padding(0, 2, 0, 0);
+            log.Font = new Font("Consolas", 9.5F);
             log.AccessibleName = "Журнал подключения";
-            var logMenu = new ContextMenuStrip();
+            log.HandleCreated += delegate { Theme.ApplyScrollbars(log); };
+            var logMenu = MenuRenderer.Menu();
             logMenu.Items.Add("Открыть файл журнала", null, delegate { Open(DiagnosticLog.Path); });
             log.ContextMenuStrip = logMenu;
-            layout.Controls.Add(log);
+            logCard.Controls.Add(log);
+            layout.Controls.Add(logCard);
 
-            var menu = new ContextMenuStrip();
+            var menu = MenuRenderer.Menu();
             menu.Items.Add("Открыть", null, delegate { ShowWindow(); });
             menu.Items.Add("Остановить приём", null, delegate { Disconnect(); });
             menu.Items.Add("Журнал подключения", null, delegate { Open(DiagnosticLog.Path); });
             menu.Items.Add("Выйти", null, delegate { exitRequested = true; Close(); });
-            tray.Icon = Icon;
+            tray.Icon = AppIcon.Create(SystemInformation.SmallIconSize.Width);
             tray.Text = "Audio Bridge";
             tray.ContextMenuStrip = menu;
             tray.DoubleClick += delegate { ShowWindow(); };
             tray.Visible = true;
+            Theme.Changed += ApplyTheme;
+            ApplyTheme();
             Resize += delegate { if (WindowState == FormWindowState.Minimized) Hide(); };
             Shown += async delegate { await Scan(); };
             FormClosing += delegate(object sender, FormClosingEventArgs e)
@@ -315,6 +360,7 @@ namespace AudioBridge
                     return;
                 }
                 closing = true;
+                Theme.Changed -= ApplyTheme;
                 SystemEvents.PowerModeChanged -= PowerChanged;
                 timer.Stop();
                 volumeTimer.Stop();
@@ -330,16 +376,61 @@ namespace AudioBridge
             UpdateButtons();
         }
 
-        static Label Label(string text, float size, FontStyle style, int height)
+        protected override void OnHandleCreated(EventArgs e)
         {
-            return new Label { Text = text, Height = height, Dock = DockStyle.Top, Font = new Font("Segoe UI", size, style), Margin = new Padding(0) };
+            base.OnHandleCreated(e);
+            Theme.ApplyWindow(this);
         }
 
-        static Button Button(string text, EventHandler action)
+        // Tag picks the text role: "muted", "accent" or default body text.
+        static Label MakeLabel(string text, float size, bool bold, int height, string role)
         {
-            var button = new Button { Text = text, AutoSize = true, Padding = new Padding(5), Margin = new Padding(0, 0, 8, 0) };
+            return new Label { Text = text, Height = height, Dock = DockStyle.Top, Font = new Font(bold ? Theme.BoldFont : Theme.UiFont, size), Margin = new Padding(0), Tag = role };
+        }
+
+        static Label Caption(string text)
+        {
+            return MakeLabel(text, 8.25F, true, 22, "muted");
+        }
+
+        static FlatButton LinkButton(string text, EventHandler action)
+        {
+            var button = new FlatButton { Text = text, AutoSize = true, Font = new Font(Theme.UiFont, 9.5F) };
             button.Click += action;
             return button;
+        }
+
+        void ApplyTheme()
+        {
+            if (closing || IsDisposed) return;
+            var p = Theme.Current;
+            BackColor = p.Window;
+            ForeColor = p.Text;
+            Recolor(this, p);
+            log.BackColor = p.Card;
+            log.ForeColor = Theme.Blend(p.Text, p.Muted, 0.45F);
+            phones.BackColor = p.Input;
+            phones.ForeColor = p.Text;
+            themeButton.Text = p.Dark ? "" : "";
+            themeButton.AccessibleName = p.Dark ? "Включить светлую тему" : "Включить тёмную тему";
+            Theme.ApplyWindow(this);
+            Theme.ApplyScrollbars(log);
+            Invalidate(true);
+        }
+
+        static void Recolor(Control parent, Palette p)
+        {
+            foreach (Control child in parent.Controls)
+            {
+                if (child is Card) child.BackColor = p.Card;
+                var label = child as Label;
+                if (label != null)
+                {
+                    string role = label.Tag as string;
+                    label.ForeColor = role == "muted" ? p.Muted : role == "accent" ? p.AccentText : p.Text;
+                }
+                Recolor(child, p);
+            }
         }
 
         void Open(string uri)
@@ -402,7 +493,7 @@ namespace AudioBridge
         {
             if (closing) return;
             status.Text = message;
-            status.ForeColor = error ? Color.FromArgb(175, 45, 30) : Color.FromArgb(28, 85, 60);
+            status.Error = error;
             AddLog(message);
         }
 

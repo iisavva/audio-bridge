@@ -19,3 +19,6 @@ dist/
 *.bak
 .env
 .env.*
+
+# Local notes
+USER_TASKS.md
