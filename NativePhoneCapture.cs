@@ -31,7 +31,7 @@ namespace AudioBridge
         internal static NativePhoneCapture Open(string id)
         {
             if (String.IsNullOrEmpty(id) || !id.StartsWith("{0.0.1.", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("Недопустимый идентификатор A2DP-входа.");
+                throw new InvalidOperationException(L.T("Недопустимый идентификатор A2DP-входа."));
             var result = new NativePhoneCapture();
             // WASAPI requires GetService and the corresponding Release on the
             // same thread. Keep initialization, capture and cleanup on one MTA
@@ -42,12 +42,12 @@ namespace AudioBridge
             if (!result.initialized.WaitOne(10000))
             {
                 result.Dispose();
-                throw new TimeoutException("Windows не подготовила A2DP-вход за 10 секунд.");
+                throw new TimeoutException(L.T("Windows не подготовила A2DP-вход за 10 секунд."));
             }
             if (result.initializationError != null)
             {
                 result.Dispose();
-                throw new InvalidOperationException("Не удалось открыть A2DP-вход: " + result.initializationError.Message, result.initializationError);
+                throw new InvalidOperationException(L.T("Не удалось открыть A2DP-вход: ") + result.initializationError.Message, result.initializationError);
             }
             return result;
         }
@@ -61,7 +61,7 @@ namespace AudioBridge
             {
                 AudioMixer.Check(enumerator.GetDevice(id, out device));
                 uint state; AudioMixer.Check(device.GetState(out state));
-                if (state != 1) throw new InvalidOperationException("A2DP-вход телефона неактивен.");
+                if (state != 1) throw new InvalidOperationException(L.T("A2DP-вход телефона неактивен."));
                 object activated;
                 Guid iid = typeof(IAudioClient).GUID;
                 AudioMixer.Check(device.Activate(ref iid, 23, IntPtr.Zero, out activated));
@@ -74,7 +74,7 @@ namespace AudioBridge
                 bytesPerFrame = (ushort)Marshal.ReadInt16(format, 12);
                 if (tag == 65534) tag = (ushort)Marshal.ReadInt16(format, 24);
                 if ((tag != 1 && tag != 3) || (bits != 16 && bits != 32) || (tag == 3 && bits != 32))
-                    throw new NotSupportedException("Неподдерживаемый формат A2DP-входа: " + tag + "/" + bits);
+                    throw new NotSupportedException(L.T("Неподдерживаемый формат A2DP-входа: ") + tag + "/" + bits);
                 Encoding = AudioEncodingProperties.CreatePcm(rate, channels, bits);
                 if (tag == 3) Encoding.Subtype = MediaEncodingSubtypes.Float;
                 AudioMixer.Check(client.Initialize(0, 0, 1000000, 0, format, IntPtr.Zero));
@@ -91,7 +91,7 @@ namespace AudioBridge
             lock (gate)
             {
                 if (disposed) throw new ObjectDisposedException("NativePhoneCapture");
-                if (this.receive != null) throw new InvalidOperationException("A2DP-захват уже запущен.");
+                if (this.receive != null) throw new InvalidOperationException(L.T("A2DP-захват уже запущен."));
                 this.receive = receive;
                 requested.Set();
             }
@@ -128,7 +128,7 @@ namespace AudioBridge
             catch (Exception ex)
             {
                 if (!ready) initializationError = ex;
-                else if (!stopping) error = "A2DP-захват остановлен: " + ex.Message;
+                else if (!stopping) error = L.T("A2DP-захват остановлен: ") + ex.Message;
             }
             finally
             {

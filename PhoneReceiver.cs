@@ -25,7 +25,7 @@ namespace AudioBridge
         internal WindowsPlaybackLink(string id)
         {
             native = AudioPlaybackConnection.TryCreateFromId(id);
-            if (native == null) throw new InvalidOperationException("Источник недоступен. Проверь Bluetooth и сопряжение телефона.");
+            if (native == null) throw new InvalidOperationException(L.T("Источник недоступен. Проверь Bluetooth и сопряжение телефона."));
             native.StateChanged += Changed;
         }
 
@@ -93,7 +93,7 @@ namespace AudioBridge
                 token.ThrowIfCancellationRequested();
                 if (restart)
                 {
-                    log("Bluetooth: полностью перезапускаю аудиоприёмник по запросу восстановления звука.");
+                    log(L.T("Bluetooth: полностью перезапускаю аудиоприёмник по запросу восстановления звука."));
                     Release();
                     // Let Windows tear down the previous audio transport before
                     // registering a new one. Stop cancels this delay as well.
@@ -103,14 +103,14 @@ namespace AudioBridge
                 if (current == null)
                 {
                     current = factory(id);
-                    if (current == null) throw new InvalidOperationException("Источник Bluetooth пока недоступен.");
+                    if (current == null) throw new InvalidOperationException(L.T("Источник Bluetooth пока недоступен."));
                     deviceId = id;
                     current.StateChanged += Changed;
                 }
                 attempt = current;
                 if (!started)
                 {
-                    log("Bluetooth: включаю приёмник (StartAsync).");
+                    log(L.T("Bluetooth: включаю приёмник (StartAsync)."));
                     await attempt.Start(token);
                     token.ThrowIfCancellationRequested();
                     if (current != attempt) return false;
@@ -118,24 +118,24 @@ namespace AudioBridge
                 }
                 Poll();
                 if (IsOpen) return true;
-                log("Bluetooth: попытка OpenAsync.");
+                log(L.T("Bluetooth: попытка OpenAsync."));
                 string failure = await attempt.Open(token);
                 token.ThrowIfCancellationRequested();
                 if (current != attempt) return false;
                 Poll();
                 if (IsOpen)
                 {
-                    log("Bluetooth: соединение открыто за " + watch.Elapsed.TotalSeconds.ToString("F1") + " с.");
+                    log(L.T("Bluetooth: соединение открыто за ") + watch.Elapsed.TotalSeconds.ToString("F1") + L.T(" с."));
                     return true;
                 }
-                Error = failure ?? "Соединение закрылось во время подключения.";
-                log("Bluetooth: " + Error + "; длительность " + watch.Elapsed.TotalSeconds.ToString("F1") + " с.");
+                Error = failure ?? L.T("Соединение закрылось во время подключения.");
+                log("Bluetooth: " + Error + L.T("; длительность ") + watch.Elapsed.TotalSeconds.ToString("F1") + L.T(" с."));
                 // A stale sink after an adapter/service restart may still accept
                 // API calls. Occasionally renew only our registration, not pairing.
                 if (++failedOpens >= 3)
                 {
                     renewBeforeOpen = true;
-                    log("Bluetooth: обновлю регистрацию приёмника перед следующей попыткой после трёх неудач.");
+                    log(L.T("Bluetooth: обновлю регистрацию приёмника перед следующей попыткой после трёх неудач."));
                 }
                 ScheduleRetry();
                 return false;
@@ -172,7 +172,7 @@ namespace AudioBridge
             {
                 bool wasOpen = observedOpen;
                 Error = ex.Message;
-                log("Bluetooth: состояние недоступно; HRESULT=0x" + ex.HResult.ToString("X8") + "; " + ex.Message);
+                log(L.T("Bluetooth: состояние недоступно; HRESULT=0x") + ex.HResult.ToString("X8") + "; " + ex.Message);
                 Release();
                 ScheduleRetry();
                 var failed = StateChanged;
@@ -181,7 +181,7 @@ namespace AudioBridge
             }
             if (isOpen == observedOpen) return;
             observedOpen = isOpen;
-            log("Bluetooth: состояние " + (isOpen ? "Opened" : "Closed") + ".");
+            log(L.T("Bluetooth: состояние ") + (isOpen ? "Opened" : "Closed") + ".");
             if (isOpen) { failures = failedOpens = 0; renewBeforeOpen = false; Error = null; NextAttempt = DateTime.MaxValue; }
             else ScheduleRetry();
             var handler = StateChanged;
@@ -193,7 +193,7 @@ namespace AudioBridge
             failures = Math.Min(failures + 1, 4);
             int seconds = failures == 4 ? 15 : 1 << failures;
             NextAttempt = now().AddSeconds(seconds);
-            log("Bluetooth: следующая попытка через " + seconds + " с; приёмник " + (started ? "остаётся включён" : "будет создан заново") + ".");
+            log(L.T("Bluetooth: следующая попытка через ") + seconds + L.T(" с; приёмник ") + (started ? L.T("остаётся включён") : L.T("будет создан заново")) + ".");
         }
 
         void Release()

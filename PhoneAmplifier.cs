@@ -23,6 +23,11 @@ namespace AudioBridge
         bool muteApplied;
         volatile string error;
         int percent = -1;
+        int sampleBytes;
+        bool sampleFloat;
+        volatile float peak;
+        // Peak of the most recent captured buffer, 0..1, before amplification.
+        internal float Peak { get { return peak; } }
         internal string OutputDeviceId { get; private set; }
         internal string SourceSessionId { get; private set; }
         internal string Error { get { return error ?? (capture == null ? null : capture.Error); } }
@@ -74,11 +79,11 @@ namespace AudioBridge
                 { captureId = device.Id.Substring("SWD\\MMDEVAPI\\".Length); matches++; }
             if (matches != 1)
                 throw new InvalidOperationException(matches == 0
-                    ? "Windows не предоставила отдельный A2DP-вход телефона для усиления. Доступна громкость до 100%."
-                    : "Найдено несколько A2DP-входов телефона. Нельзя однозначно выбрать поток для усиления.");
+                    ? L.T("Windows не предоставила отдельный A2DP-вход телефона для усиления. Доступна громкость до 100%.")
+                    : L.T("Найдено несколько A2DP-входов телефона. Нельзя однозначно выбрать поток для усиления."));
 
             OutputDeviceId = MediaDevice.GetDefaultAudioRenderId(AudioDeviceRole.Default);
-            if (String.IsNullOrEmpty(OutputDeviceId)) throw new InvalidOperationException("Не выбран аудиовыход Windows.");
+            if (String.IsNullOrEmpty(OutputDeviceId)) throw new InvalidOperationException(L.T("Не выбран аудиовыход Windows."));
             var renderDevice = await NativeAsync.Result(DeviceInformation.CreateFromIdAsync(OutputDeviceId), token);
             capture = await Task.Run(delegate { return NativePhoneCapture.Open(captureId); });
             var settings = new AudioGraphSettings(AudioRenderCategory.Media)
@@ -89,15 +94,17 @@ namespace AudioBridge
             };
             var created = await NativeAsync.Result(AudioGraph.CreateAsync(settings), token);
             if (created.Status != AudioGraphCreationStatus.Success)
-                throw new InvalidOperationException("Не удалось создать усилитель: " + created.Status);
+                throw new InvalidOperationException(L.T("Не удалось создать усилитель: ") + created.Status);
             graph = created.Graph;
             graph.UnrecoverableErrorOccurred += delegate(AudioGraph sender, AudioGraphUnrecoverableErrorOccurredEventArgs args)
-            { error = "Усилитель остановлен: " + args.Error; };
+            { error = L.T("Усилитель остановлен: ") + args.Error; };
 
             var output = await NativeAsync.Result(graph.CreateDeviceOutputNodeAsync(), token);
             if (output.Status != AudioDeviceNodeCreationStatus.Success)
-                throw new InvalidOperationException("Не удалось открыть выход усилителя: " + output.Status);
+                throw new InvalidOperationException(L.T("Не удалось открыть выход усилителя: ") + output.Status);
             input = graph.CreateFrameInputNode(capture.Encoding);
+            sampleBytes = (int)capture.Encoding.BitsPerSample / 8;
+            sampleFloat = String.Equals(capture.Encoding.Subtype, "Float", StringComparison.OrdinalIgnoreCase);
             input.OutgoingGain = 0;
             input.AddOutgoingConnection(output.DeviceOutputNode);
 
@@ -112,6 +119,7 @@ namespace AudioBridge
         void Receive(byte[] pcm)
         {
             if (stopping || pcm.Length == 0) return;
+            peak = Measure(pcm);
             if (input.QueuedSampleCount > capture.Encoding.SampleRate / 5) input.DiscardQueuedFrames();
             using (var frame = new AudioFrame((uint)pcm.Length))
             {
@@ -120,12 +128,28 @@ namespace AudioBridge
                 {
                     IntPtr data; uint capacity;
                     ((IMemoryBufferByteAccess)reference).GetBuffer(out data, out capacity);
-                    if (capacity < pcm.Length) throw new InvalidOperationException("Недостаточный аудиобуфер.");
+                    if (capacity < pcm.Length) throw new InvalidOperationException(L.T("Недостаточный аудиобуфер."));
                     Marshal.Copy(pcm, 0, data, pcm.Length);
                     buffer.Length = (uint)pcm.Length;
                 }
                 input.AddFrame(frame);
             }
+        }
+
+        // Cheap level estimate for the on-screen meter: every 4th sample is enough.
+        float Measure(byte[] pcm)
+        {
+            if (sampleBytes != 2 && sampleBytes != 4) return 0;
+            float max = 0;
+            int step = sampleBytes * 4;
+            for (int i = 0; i + sampleBytes <= pcm.Length; i += step)
+            {
+                float value = sampleBytes == 2 ? BitConverter.ToInt16(pcm, i) / 32768F
+                    : sampleFloat ? BitConverter.ToSingle(pcm, i) : BitConverter.ToInt32(pcm, i) / 2147483648F;
+                if (value < 0) value = -value;
+                if (value > max) max = value;
+            }
+            return max > 1 || float.IsNaN(max) ? 1 : max;
         }
 
         public void Dispose()

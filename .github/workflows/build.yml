@@ -1,0 +1,33 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build application
+        shell: pwsh
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
+
+      - name: Build tests
+        shell: pwsh
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -BuildTests
+
+      # Connection tests use simulated links: no Bluetooth or audio device needed.
+      - name: Run connection tests
+        shell: pwsh
+        run: |
+          .\tests\AudioBridge.Tests.exe --connection
+          if ($LASTEXITCODE -ne 0) { throw "Connection tests failed." }
+
+      - name: Upload AudioBridge.exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: AudioBridge
+          path: AudioBridge.exe

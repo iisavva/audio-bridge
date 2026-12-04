@@ -1,8 +1,6 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
-using System.Drawing.Text;
-using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -49,10 +47,21 @@ namespace AudioBridge
         public static Palette Current = LightPalette;
         public static event Action Changed;
 
-        static string FilePath
+        // Screen scale: 1 at 100%, 1.5 at 150%. Layout is scaled by WinForms
+        // (AutoScaleMode.Dpi); hand-drawn sizes go through S().
+        public static float Scale = 1F;
+        // Preview only: pretend the screen is scaled without changing Windows.
+        public static float Simulated = 1F;
+
+        public static void InitScale()
         {
-            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AudioBridge", "theme.txt"); }
+            try { using (var g = Graphics.FromHwnd(IntPtr.Zero)) Scale = g.DpiX / 96F * Simulated; }
+            catch { Scale = Simulated; }
         }
+
+        public static SizeF BaseDpi { get { return new SizeF(96F / Simulated, 96F / Simulated); } }
+        public static int S(float value) { return (int)Math.Round(value * Scale); }
+        public static Font Font(string family, float size) { return new Font(family, size * Simulated); }
 
         static Color Hex(int rgb) { return Color.FromArgb(255, (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255); }
 
@@ -60,17 +69,8 @@ namespace AudioBridge
         public static void Load()
         {
             bool dark = false;
-            bool known = false;
-            try
-            {
-                if (File.Exists(FilePath))
-                {
-                    string saved = File.ReadAllText(FilePath).Trim().ToLowerInvariant();
-                    if (saved == "dark" || saved == "light") { dark = saved == "dark"; known = true; }
-                }
-            }
-            catch { }
-            if (!known)
+            if (Settings.ThemeName != null) dark = Settings.ThemeName == "dark";
+            else
             {
                 try
                 {
@@ -87,12 +87,8 @@ namespace AudioBridge
             Current = dark ? DarkPalette : LightPalette;
             if (save)
             {
-                try
-                {
-                    Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
-                    File.WriteAllText(FilePath, dark ? "dark" : "light");
-                }
-                catch { }
+                Settings.ThemeName = dark ? "dark" : "light";
+                Settings.Save();
             }
             var handler = Changed;
             if (handler != null) handler();
@@ -137,6 +133,7 @@ namespace AudioBridge
 
         public static void FillRound(Graphics g, Color color, RectangleF r, float radius)
         {
+            if (r.Width <= 0 || r.Height <= 0) return;
             using (var path = Round(r, radius))
             using (var brush = new SolidBrush(color))
                 g.FillPath(brush, path);
@@ -144,6 +141,7 @@ namespace AudioBridge
 
         public static void DrawRound(Graphics g, Color color, float width, RectangleF r, float radius)
         {
+            if (r.Width <= 0 || r.Height <= 0) return;
             using (var path = Round(r, radius))
             using (var pen = new Pen(color, width))
                 g.DrawPath(pen, path);
@@ -182,6 +180,8 @@ namespace AudioBridge
         }
     }
 
+    enum TrayState { Idle, Connected, Waiting, Error }
+
     static class AppIcon
     {
         public static void Paint(Graphics g, RectangleF r)
@@ -207,7 +207,11 @@ namespace AudioBridge
             }
         }
 
-        public static Icon Create(int size)
+        public static Icon Create(int size) { return Create(size, TrayState.Idle); }
+
+        // Tray variant: a state dot in the corner so the icon alone tells
+        // connected / reconnecting / failed apart.
+        public static Icon Create(int size, TrayState state)
         {
             using (var bitmap = new Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
             {
@@ -215,6 +219,16 @@ namespace AudioBridge
                 {
                     g.Clear(Color.Transparent);
                     Paint(g, new RectangleF(0, 0, size, size));
+                    if (state != TrayState.Idle)
+                    {
+                        Color dot = state == TrayState.Connected ? Color.FromArgb(67, 200, 120)
+                            : state == TrayState.Waiting ? Color.FromArgb(245, 180, 50) : Color.FromArgb(240, 80, 90);
+                        float d = size * 0.5F;
+                        var spot = new RectangleF(size - d, size - d, d, d);
+                        using (var ring = new SolidBrush(Color.FromArgb(20, 24, 36))) g.FillEllipse(ring, spot);
+                        spot.Inflate(-size * 0.06F, -size * 0.06F);
+                        using (var brush = new SolidBrush(dot)) g.FillEllipse(brush, spot);
+                    }
                 }
                 return Icon.FromHandle(bitmap.GetHicon());
             }
@@ -256,8 +270,8 @@ namespace AudioBridge
             g.Clear(p.Window);
             Theme.Prepare(g);
             var r = new RectangleF(0.5F, 0.5F, Width - 1, Height - 1);
-            Theme.FillRound(g, p.Card, r, 12);
-            if (!p.Dark) Theme.DrawRound(g, p.Border, 1, r, 12);
+            Theme.FillRound(g, p.Card, r, Theme.S(12));
+            if (!p.Dark) Theme.DrawRound(g, p.Border, 1, r, Theme.S(12));
         }
     }
 
@@ -279,9 +293,9 @@ namespace AudioBridge
 
         public override Size GetPreferredSize(Size proposedSize)
         {
-            if (Kind == ButtonKind.Icon) return new Size(36, 36);
+            if (Kind == ButtonKind.Icon) return new Size(Theme.S(36), Theme.S(36));
             var text = TextRenderer.MeasureText(Text, Font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
-            return new Size(text.Width + 34, 36);
+            return new Size(text.Width + Theme.S(Kind == ButtonKind.Ghost ? 20 : 34), Theme.S(Kind == ButtonKind.Ghost ? 26 : 36));
         }
 
         protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
@@ -321,7 +335,7 @@ namespace AudioBridge
             }
 
             var r = new RectangleF(0.5F, 0.5F, Width - 1, Height - 1);
-            float radius = Kind == ButtonKind.Icon ? Height / 2F : 8;
+            float radius = Kind == ButtonKind.Icon ? Height / 2F : Theme.S(8);
             Theme.FillRound(g, fill, r, radius);
             if (Focused && ShowFocusCues)
                 Theme.DrawRound(g, p.AccentText, 2, new RectangleF(1.5F, 1.5F, Width - 3, Height - 3), radius);
@@ -333,9 +347,6 @@ namespace AudioBridge
 
     sealed class ToggleSwitch : CheckBox
     {
-        const int TrackWidth = 40;
-        const int TrackHeight = 22;
-
         public ToggleSwitch()
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
@@ -345,7 +356,7 @@ namespace AudioBridge
         public override Size GetPreferredSize(Size proposedSize)
         {
             var text = TextRenderer.MeasureText(Text, Font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
-            return new Size(TrackWidth + 10 + text.Width + 4, 28);
+            return new Size(Theme.S(40 + 10) + text.Width + Theme.S(4), Theme.S(28));
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -356,19 +367,21 @@ namespace AudioBridge
             g.Clear(surface);
             Theme.Prepare(g);
 
-            float top = (Height - TrackHeight) / 2F;
-            var track = new RectangleF(1, top, TrackWidth, TrackHeight);
+            float trackWidth = Theme.S(40), trackHeight = Theme.S(22), inset = Theme.S(3);
+            float top = (Height - trackHeight) / 2F;
+            var track = new RectangleF(1, top, trackWidth, trackHeight);
             Color trackColor = Checked ? p.Accent : Theme.Blend(p.Muted, surface, 0.45F);
             if (!Enabled) trackColor = Theme.Blend(trackColor, surface, 0.55F);
-            Theme.FillRound(g, trackColor, track, TrackHeight / 2F);
-            float knob = TrackHeight - 6;
-            float knobX = Checked ? track.Right - knob - 3 : track.X + 3;
+            Theme.FillRound(g, trackColor, track, trackHeight / 2F);
+            float knob = trackHeight - inset * 2;
+            float knobX = Checked ? track.Right - knob - inset : track.X + inset;
             using (var brush = new SolidBrush(Color.White))
-                g.FillEllipse(brush, knobX, top + 3, knob, knob);
+                g.FillEllipse(brush, knobX, top + inset, knob, knob);
             if (Focused && ShowFocusCues)
-                Theme.DrawRound(g, p.AccentText, 2, new RectangleF(0, top - 1, TrackWidth + 2, TrackHeight + 2), TrackHeight / 2F + 1);
+                Theme.DrawRound(g, p.AccentText, 2, new RectangleF(0, top - 1, trackWidth + 2, trackHeight + 2), trackHeight / 2F + 1);
 
-            var textArea = new Rectangle(TrackWidth + 10, 0, Math.Max(0, Width - TrackWidth - 10), Height);
+            int textLeft = Theme.S(50);
+            var textArea = new Rectangle(textLeft, 0, Math.Max(0, Width - textLeft), Height);
             TextRenderer.DrawText(g, Text, Font, textArea, Enabled ? p.Text : p.Muted, surface,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
         }
@@ -378,7 +391,6 @@ namespace AudioBridge
     // painting and a marker where plain volume ends and amplification begins.
     sealed class VolumeSlider : Control
     {
-        const int Edge = 12;
         int minimum;
         int maximum = 200;
         int current;
@@ -396,6 +408,8 @@ namespace AudioBridge
             Height = 36;
             AccessibleRole = AccessibleRole.Slider;
         }
+
+        int Edge { get { return Theme.S(12); } }
 
         public int Minimum { get { return minimum; } set { minimum = value; Value = current; Invalidate(); } }
         public int Maximum { get { return maximum; } set { maximum = value; Value = current; Invalidate(); } }
@@ -487,35 +501,86 @@ namespace AudioBridge
             g.Clear(surface);
             Theme.Prepare(g);
 
+            float u = Theme.Scale;
             float middle = Height / 2F;
             float left = Edge, right = Width - Edge;
             float thumb = Position(current);
             float mark = Position(Mark);
-            Color rail = p.Dark ? p.Button : p.ButtonHover;
+            float rail = 6 * u;
+            Color railColor = p.Dark ? p.Button : p.ButtonHover;
             Color accent = Enabled ? p.Accent : Theme.Blend(p.Muted, surface, 0.5F);
             Color boost = Enabled ? p.Boost : accent;
 
-            Theme.FillRound(g, rail, new RectangleF(left, middle - 3, right - left, 6), 3);
+            Theme.FillRound(g, railColor, new RectangleF(left, middle - rail / 2, right - left, rail), rail / 2);
             if (thumb > left)
-                Theme.FillRound(g, accent, new RectangleF(left, middle - 3, Math.Min(thumb, mark) - left, 6), 3);
+                Theme.FillRound(g, accent, new RectangleF(left, middle - rail / 2, Math.Min(thumb, mark) - left, rail), rail / 2);
             if (current > Mark)
-                Theme.FillRound(g, boost, new RectangleF(mark, middle - 3, thumb - mark, 6), 3);
+                Theme.FillRound(g, boost, new RectangleF(mark, middle - rail / 2, thumb - mark, rail), rail / 2);
 
             if (Mark > minimum && Mark < maximum)
-                using (var pen = new Pen(Theme.Blend(p.Muted, surface, 0.25F), 2))
-                    g.DrawLine(pen, mark, middle + 8, mark, middle + 12);
+                using (var pen = new Pen(Theme.Blend(p.Muted, surface, 0.25F), Math.Max(1, 2 * u)))
+                    g.DrawLine(pen, mark, middle + 8 * u, mark, middle + 12 * u);
 
             if (Focused && ShowFocusCues)
                 using (var pen = new Pen(p.AccentText, 2))
-                    g.DrawEllipse(pen, thumb - 12, middle - 12, 24, 24);
+                    g.DrawEllipse(pen, thumb - 12 * u, middle - 12 * u, 24 * u, 24 * u);
 
             Color knob = current > Mark ? boost : accent;
             using (var brush = new SolidBrush(surface))
-                g.FillEllipse(brush, thumb - 10, middle - 10, 20, 20);
+                g.FillEllipse(brush, thumb - 10 * u, middle - 10 * u, 20 * u, 20 * u);
             using (var brush = new SolidBrush(knob))
-                g.FillEllipse(brush, thumb - 8, middle - 8, 16, 16);
+                g.FillEllipse(brush, thumb - 8 * u, middle - 8 * u, 16 * u, 16 * u);
             using (var brush = new SolidBrush(Enabled ? Color.White : Theme.Blend(Color.White, surface, 0.5F)))
-                g.FillEllipse(brush, thumb - 3.5F, middle - 3.5F, 7, 7);
+                g.FillEllipse(brush, thumb - 3.5F * u, middle - 3.5F * u, 7 * u, 7 * u);
+        }
+    }
+
+    // Live level of the phone stream: answers "is any sound arriving at all".
+    sealed class LevelMeter : Control
+    {
+        float level;
+
+        public LevelMeter()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            SetStyle(ControlStyles.Selectable, false);
+            Height = 16;
+        }
+
+        // 0..1; the bar falls back smoothly instead of flickering.
+        public float Level
+        {
+            get { return level; }
+            set
+            {
+                float next = Math.Max(Math.Max(0, Math.Min(1, value)), level * 0.82F);
+                if (next < 0.004F) next = 0;
+                if (Math.Abs(next - level) < 0.002F) return;
+                level = next;
+                Invalidate();
+            }
+        }
+
+        public void Reset() { if (level != 0) { level = 0; Invalidate(); } }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var p = Theme.Current;
+            var g = e.Graphics;
+            Color surface = Theme.SurfaceOf(this);
+            g.Clear(surface);
+            Theme.Prepare(g);
+            float u = Theme.Scale;
+            float edge = Theme.S(12);
+            float height = 4 * u;
+            var rail = new RectangleF(edge, (Height - height) / 2F, Width - edge * 2, height);
+            Theme.FillRound(g, p.Dark ? p.Button : p.ButtonHover, rail, height / 2);
+            if (level > 0)
+            {
+                // Square root: quiet passages stay visible.
+                float width = Math.Max(height, rail.Width * (float)Math.Sqrt(level));
+                Theme.FillRound(g, level > 0.97F ? p.Boost : p.Success, new RectangleF(rail.X, rail.Y, width, height), height / 2);
+            }
         }
     }
 
@@ -530,7 +595,7 @@ namespace AudioBridge
             DropDownStyle = ComboBoxStyle.DropDownList;
             DrawMode = DrawMode.OwnerDrawFixed;
             FlatStyle = FlatStyle.Flat;
-            ItemHeight = 28;
+            ItemHeight = Theme.S(28);
         }
 
         protected override void WndProc(ref Message m)
@@ -571,24 +636,23 @@ namespace AudioBridge
 
         void PaintTo(Graphics g)
         {
-            {
-                var p = Theme.Current;
-                Color surface = Theme.SurfaceOf(this);
-                g.Clear(surface);
-                Theme.Prepare(g);
-                var r = new RectangleF(0.5F, 0.5F, Width - 1, Height - 1);
-                Theme.FillRound(g, p.Input, r, 8);
-                Theme.DrawRound(g, Focused ? p.Accent : p.Border, 1, r, 8);
+            var p = Theme.Current;
+            Color surface = Theme.SurfaceOf(this);
+            g.Clear(surface);
+            Theme.Prepare(g);
+            var r = new RectangleF(0.5F, 0.5F, Width - 1, Height - 1);
+            Theme.FillRound(g, p.Input, r, Theme.S(8));
+            Theme.DrawRound(g, Focused ? p.Accent : p.Border, 1, r, Theme.S(8));
 
-                bool empty = SelectedItem == null;
-                string text = empty ? Placeholder : GetItemText(SelectedItem);
-                Color fore = empty || !Enabled ? p.Muted : p.Text;
-                TextRenderer.DrawText(g, text, Font, new Rectangle(12, 0, Math.Max(0, Width - 44), Height), fore, p.Input,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
-                using (var icons = new Font(Theme.IconFont, 8F))
-                    TextRenderer.DrawText(g, "", icons, new Rectangle(Width - 34, 0, 28, Height), p.Muted, p.Input,
-                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
-            }
+            bool empty = SelectedItem == null;
+            string text = empty ? Placeholder : GetItemText(SelectedItem);
+            Color fore = empty || !Enabled ? p.Muted : p.Text;
+            int pad = Theme.S(12), arrow = Theme.S(34);
+            TextRenderer.DrawText(g, text, Font, new Rectangle(pad, 0, Math.Max(0, Width - pad - arrow), Height), fore, p.Input,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+            using (var icons = Theme.Font(Theme.IconFont, 8F))
+                TextRenderer.DrawText(g, "", icons, new Rectangle(Width - arrow, 0, arrow - Theme.S(6), Height), p.Muted, p.Input,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
         }
 
         protected override void OnDrawItem(DrawItemEventArgs e)
@@ -600,7 +664,8 @@ namespace AudioBridge
             bool selected = (e.State & DrawItemState.Selected) != 0;
             Color back = selected ? p.Accent : p.Input;
             using (var brush = new SolidBrush(back)) e.Graphics.FillRectangle(brush, e.Bounds);
-            var area = new Rectangle(e.Bounds.X + 12, e.Bounds.Y, Math.Max(0, e.Bounds.Width - 16), e.Bounds.Height);
+            int pad = Theme.S(12);
+            var area = new Rectangle(e.Bounds.X + pad, e.Bounds.Y, Math.Max(0, e.Bounds.Width - pad - 4), e.Bounds.Height);
             TextRenderer.DrawText(e.Graphics, GetItemText(Items[e.Index]), Font, area, selected ? p.OnAccent : p.Text, back,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
         }
@@ -633,16 +698,18 @@ namespace AudioBridge
             Color state = error ? p.Danger : p.Success;
             Color back = Theme.Blend(state, p.Card, p.Dark ? 0.84F : 0.90F);
             var r = new RectangleF(0.5F, 0.5F, Width - 1, Height - 1);
-            Theme.FillRound(g, back, r, 12);
-            Theme.DrawRound(g, Theme.Blend(state, p.Card, 0.6F), 1, r, 12);
+            Theme.FillRound(g, back, r, Theme.S(12));
+            Theme.DrawRound(g, Theme.Blend(state, p.Card, 0.6F), 1, r, Theme.S(12));
+            float dot = Theme.S(10);
             using (var brush = new SolidBrush(state))
-                g.FillEllipse(brush, 18, Height / 2F - 5, 10, 10);
+                g.FillEllipse(brush, Theme.S(18), (Height - dot) / 2F, dot, dot);
 
             var flags = TextFormatFlags.Left | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
-            int width = Math.Max(10, Width - 40 - 16);
+            int left = Theme.S(40);
+            int width = Math.Max(10, Width - left - Theme.S(16));
             Size size = TextRenderer.MeasureText(g, Text, Font, new Size(width, int.MaxValue), flags);
             int height = Math.Min(size.Height, Height - 8);
-            TextRenderer.DrawText(g, Text, Font, new Rectangle(40, (Height - height) / 2, width, height), p.Text, back, flags | TextFormatFlags.EndEllipsis);
+            TextRenderer.DrawText(g, Text, Font, new Rectangle(left, (Height - height) / 2, width, height), p.Text, back, flags | TextFormatFlags.EndEllipsis);
         }
     }
 
@@ -673,77 +740,7 @@ namespace AudioBridge
 
         public static ContextMenuStrip Menu()
         {
-            return new ContextMenuStrip { Renderer = new MenuRenderer(), ShowImageMargin = false, Font = new Font(Theme.UiFont, 9.5F) };
-        }
-    }
-
-    // The connection steps live behind the "?" button instead of the main window.
-    sealed class HelpForm : Form
-    {
-        public HelpForm()
-        {
-            var p = Theme.Current;
-            Text = "Как подключить телефон";
-            Font = new Font(Theme.UiFont, 10F);
-            AutoScaleMode = AutoScaleMode.Font;
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = false;
-            MinimizeBox = false;
-            ShowInTaskbar = false;
-            StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(540, 350);
-            BackColor = p.Window;
-            ForeColor = p.Text;
-
-            var root = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20, 18, 20, 18), ColumnCount = 1, RowCount = 3 };
-            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            Controls.Add(root);
-
-            var steps = new Card { Dock = DockStyle.Top, AutoSize = true, BackColor = p.Card, ColumnCount = 2 };
-            steps.ColumnStyles.Clear();
-            steps.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 40));
-            steps.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            string[] lines =
-            {
-                "Выбери наушники или колонки как выход звука Windows.",
-                "На Android выбери этот ПК для «Мультимедиа» в настройках Bluetooth.",
-                "Запусти звук на телефоне и на ПК."
-            };
-            for (int i = 0; i < lines.Length; i++)
-            {
-                steps.Controls.Add(new Label
-                {
-                    Text = (i + 1).ToString(), Dock = DockStyle.Fill, Height = 44, Margin = new Padding(0),
-                    Font = new Font(Theme.BoldFont, 15F), ForeColor = p.AccentText, TextAlign = ContentAlignment.MiddleLeft
-                }, 0, i);
-                steps.Controls.Add(new Label
-                {
-                    Text = lines[i], Dock = DockStyle.Fill, Height = 44, Margin = new Padding(0),
-                    ForeColor = p.Text, TextAlign = ContentAlignment.MiddleLeft
-                }, 1, i);
-            }
-            root.Controls.Add(steps);
-
-            root.Controls.Add(new Label
-            {
-                Text = "Принимается звук, который Android отправляет как мультимедиа.\r\n\r\n"
-                    + "Звонки идут через «Связь с телефоном». Часть сигналов Android может звучать только на телефоне.",
-                Dock = DockStyle.Fill, Margin = new Padding(2, 6, 2, 0), ForeColor = p.Muted, Font = new Font(Theme.UiFont, 9.5F)
-            });
-
-            var close = new FlatButton { Text = "Понятно", Kind = ButtonKind.Primary, AutoSize = true, Anchor = AnchorStyles.Right, Margin = new Padding(0), Font = new Font(Theme.BoldFont, 10F) };
-            close.Click += delegate { Close(); };
-            root.Controls.Add(close);
-            AcceptButton = close;
-            CancelButton = close;
-        }
-
-        protected override void OnHandleCreated(EventArgs e)
-        {
-            base.OnHandleCreated(e);
-            Theme.ApplyWindow(this);
+            return new ContextMenuStrip { Renderer = new MenuRenderer(), ShowImageMargin = false, Font = Theme.Font(Theme.UiFont, 9.5F) };
         }
     }
 }

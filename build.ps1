@@ -14,10 +14,11 @@ foreach ($name in @('System.Runtime', 'System.Runtime.InteropServices.WindowsRun
 }
 $defaultOutput = if ($BuildTests) { 'tests\AudioBridge.Tests.exe' } else { 'AudioBridge.exe' }
 $destination = if ($OutputPath) { [System.IO.Path]::GetFullPath($OutputPath) } else { Join-Path $PSScriptRoot $defaultOutput }
-$sources = @('AudioBridge.cs', 'Theme.cs', 'AudioMixer.cs', 'PhoneAmplifier.cs', 'NativePhoneCapture.cs', 'PhoneReceiver.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
+$sources = @('AudioBridge.cs', 'Theme.cs', 'Dialogs.cs', 'Settings.cs', 'Strings.cs', 'AudioMixer.cs', 'PhoneAmplifier.cs', 'NativePhoneCapture.cs', 'PhoneReceiver.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
 $options = @('/nologo', '/utf8output', '/target:winexe', '/platform:anycpu', '/optimize+', "/out:$destination")
 $icon = Join-Path $PSScriptRoot 'AudioBridge.ico'
 if (Test-Path -LiteralPath $icon) { $options += "/win32icon:$icon" }
+$options += '/win32manifest:' + (Join-Path $PSScriptRoot 'app.manifest')
 if ($BuildTests) {
     $options = @('/nologo', '/utf8output', '/target:exe', '/platform:anycpu', '/optimize+', "/out:$destination", '/main:AudioBridge.Tests.Program')
     $sources += Join-Path $PSScriptRoot 'tests\Program.cs'

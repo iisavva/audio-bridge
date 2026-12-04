@@ -99,7 +99,7 @@ namespace AudioBridge
             {
                 foreach (var session in sessions)
                     if (session.Id == id && session.State != 2) { found = session; break; }
-                if (found == null) throw new InvalidOperationException("Аудиопоток телефона больше недоступен.");
+                if (found == null) throw new InvalidOperationException(L.T("Аудиопоток телефона больше недоступен."));
                 return found;
             }
             finally { foreach (var session in sessions) if (session != found) session.Dispose(); }
