@@ -14,18 +14,19 @@ namespace AudioBridge
         public Color Accent, AccentHover, AccentPressed, AccentText, OnAccent, Success, Danger, Boost;
     }
 
-    // Two calm blue palettes. Controls read Theme.Current while painting, so a
-    // theme switch only needs colours reassigned on stock controls + Invalidate.
+    // Dark Glass monochrome palette (with status-only color) + clean Light fallback.
+    // Controls read Theme.Current while painting, so a theme switch only needs
+    // colours reassigned on stock controls + Invalidate.
     static class Theme
     {
         static readonly Palette DarkPalette = new Palette
         {
             Dark = true,
-            Window = Hex(0x1B1F2C), Card = Hex(0x252B3B), Input = Hex(0x171B27),
-            Button = Hex(0x343C52), ButtonHover = Hex(0x3F4862), ButtonPressed = Hex(0x2D3447),
-            Border = Hex(0x343C52), Text = Hex(0xE7EAF3), Muted = Hex(0x98A2B8),
-            Accent = Hex(0x3F76E8), AccentHover = Hex(0x4D84F5), AccentPressed = Hex(0x3465CC),
-            AccentText = Hex(0x8DB0FF), OnAccent = Color.White,
+            Window = Hex(0x0B0C10), Card = Hex(0x12141B), Input = Hex(0x0E1016),
+            Button = Hex(0x1B1E28), ButtonHover = Hex(0x252936), ButtonPressed = Hex(0x151820),
+            Border = Hex(0x262A36), Text = Hex(0xF0F2F7), Muted = Hex(0x8E95A6),
+            Accent = Hex(0xE8ECF4), AccentHover = Hex(0xFFFFFF), AccentPressed = Hex(0xCFD6E4),
+            AccentText = Hex(0xD8DEE9), OnAccent = Hex(0x0B0C10),
             Success = Hex(0x43B581), Danger = Hex(0xF0616A), Boost = Hex(0xF0B232)
         };
 
@@ -156,7 +157,7 @@ namespace AudioBridge
         [DllImport("user32.dll")]
         internal static extern bool ValidateRect(IntPtr window, IntPtr rect);
 
-        // Title bar follows the theme where Windows allows it; failures are cosmetic.
+        // Title bar & thin border follow the theme where Windows allows it; failures are cosmetic.
         public static void ApplyWindow(Form form)
         {
             if (!form.IsHandleCreated) return;
@@ -164,6 +165,8 @@ namespace AudioBridge
             {
                 int dark = Current.Dark ? 1 : 0;
                 DwmSetWindowAttribute(form.Handle, 20, ref dark, 4);
+                int border = ColorTranslator.ToWin32(Current.Border);
+                DwmSetWindowAttribute(form.Handle, 34, ref border, 4);
                 int caption = ColorTranslator.ToWin32(Current.Window);
                 DwmSetWindowAttribute(form.Handle, 35, ref caption, 4);
                 int text = ColorTranslator.ToWin32(Current.Text);
@@ -187,16 +190,19 @@ namespace AudioBridge
         public static void Paint(Graphics g, RectangleF r)
         {
             Theme.Prepare(g);
-            using (var path = Theme.Round(r, r.Width * 0.27F))
-            using (var brush = new LinearGradientBrush(r, Color.FromArgb(92, 148, 255), Color.FromArgb(44, 92, 212), 60F))
+            float radius = r.Width * 0.27F;
+            var inset = new RectangleF(r.X + 0.5F, r.Y + 0.5F, Math.Max(1, r.Width - 1), Math.Max(1, r.Height - 1));
+            using (var path = Theme.Round(inset, radius))
+            using (var brush = new LinearGradientBrush(inset, Color.FromArgb(40, 44, 56), Color.FromArgb(16, 18, 24), 60F))
                 g.FillPath(brush, path);
+            Theme.DrawRound(g, Color.FromArgb(64, 255, 255, 255), Math.Max(1F, r.Width * 0.03F), inset, radius);
             // Four level bars: two sources meeting in one output.
             float[] heights = { 0.30F, 0.56F, 0.40F, 0.22F };
             float bar = r.Width * 0.105F;
             float gap = r.Width * 0.085F;
             float x = r.X + (r.Width - (bar * 4 + gap * 3)) / 2 + bar / 2;
             float middle = r.Y + r.Height / 2;
-            using (var pen = new Pen(Color.White, bar) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            using (var pen = new Pen(Color.FromArgb(240, 242, 247), bar) { StartCap = LineCap.Round, EndCap = LineCap.Round })
             {
                 foreach (float h in heights)
                 {
@@ -270,8 +276,14 @@ namespace AudioBridge
             g.Clear(p.Window);
             Theme.Prepare(g);
             var r = new RectangleF(0.5F, 0.5F, Width - 1, Height - 1);
-            Theme.FillRound(g, p.Card, r, Theme.S(12));
-            if (!p.Dark) Theme.DrawRound(g, p.Border, 1, r, Theme.S(12));
+            float radius = Theme.S(12);
+            Theme.FillRound(g, p.Card, r, radius);
+            Theme.DrawRound(g, p.Border, 1, r, radius);
+            if (p.Dark && Width > radius * 2)
+            {
+                using (var pen = new Pen(Color.FromArgb(22, 255, 255, 255), 1))
+                    g.DrawLine(pen, radius, 1.5F, Width - radius, 1.5F);
+            }
         }
     }
 
@@ -337,8 +349,13 @@ namespace AudioBridge
             var r = new RectangleF(0.5F, 0.5F, Width - 1, Height - 1);
             float radius = Kind == ButtonKind.Icon ? Height / 2F : Theme.S(8);
             Theme.FillRound(g, fill, r, radius);
+            if (p.Dark && (Kind == ButtonKind.Secondary || Kind == ButtonKind.Icon) && Enabled)
+            {
+                Color rim = hover ? Color.FromArgb(52, 255, 255, 255) : p.Border;
+                Theme.DrawRound(g, rim, 1, r, radius);
+            }
             if (Focused && ShowFocusCues)
-                Theme.DrawRound(g, p.AccentText, 2, new RectangleF(1.5F, 1.5F, Width - 3, Height - 3), radius);
+                Theme.DrawRound(g, p.AccentText, 1.5F, new RectangleF(1.5F, 1.5F, Width - 3, Height - 3), radius);
 
             TextRenderer.DrawText(g, Text, Font, ClientRectangle, fore, fill,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
@@ -370,15 +387,19 @@ namespace AudioBridge
             float trackWidth = Theme.S(40), trackHeight = Theme.S(22), inset = Theme.S(3);
             float top = (Height - trackHeight) / 2F;
             var track = new RectangleF(1, top, trackWidth, trackHeight);
-            Color trackColor = Checked ? p.Accent : Theme.Blend(p.Muted, surface, 0.45F);
+            Color trackColor = Checked ? p.Accent : (p.Dark ? p.Button : Theme.Blend(p.Muted, surface, 0.45F));
             if (!Enabled) trackColor = Theme.Blend(trackColor, surface, 0.55F);
             Theme.FillRound(g, trackColor, track, trackHeight / 2F);
+            if (p.Dark && !Checked)
+                Theme.DrawRound(g, p.Border, 1, track, trackHeight / 2F);
             float knob = trackHeight - inset * 2;
             float knobX = Checked ? track.Right - knob - inset : track.X + inset;
-            using (var brush = new SolidBrush(Color.White))
+            Color knobColor = Checked ? p.OnAccent : (p.Dark ? p.Text : Color.White);
+            if (!Enabled) knobColor = Theme.Blend(knobColor, trackColor, 0.45F);
+            using (var brush = new SolidBrush(knobColor))
                 g.FillEllipse(brush, knobX, top + inset, knob, knob);
             if (Focused && ShowFocusCues)
-                Theme.DrawRound(g, p.AccentText, 2, new RectangleF(0, top - 1, trackWidth + 2, trackHeight + 2), trackHeight / 2F + 1);
+                Theme.DrawRound(g, p.AccentText, 1.5F, new RectangleF(0, top - 1, trackWidth + 2, trackHeight + 2), trackHeight / 2F + 1);
 
             int textLeft = Theme.S(50);
             var textArea = new Rectangle(textLeft, 0, Math.Max(0, Width - textLeft), Height);
@@ -526,11 +547,13 @@ namespace AudioBridge
                     g.DrawEllipse(pen, thumb - 12 * u, middle - 12 * u, 24 * u, 24 * u);
 
             Color knob = current > Mark ? boost : accent;
+            Color centerDot = (current > Mark || !p.Dark) ? Color.White : p.OnAccent;
+            if (!Enabled) centerDot = Theme.Blend(centerDot, surface, 0.5F);
             using (var brush = new SolidBrush(surface))
                 g.FillEllipse(brush, thumb - 10 * u, middle - 10 * u, 20 * u, 20 * u);
             using (var brush = new SolidBrush(knob))
                 g.FillEllipse(brush, thumb - 8 * u, middle - 8 * u, 16 * u, 16 * u);
-            using (var brush = new SolidBrush(Enabled ? Color.White : Theme.Blend(Color.White, surface, 0.5F)))
+            using (var brush = new SolidBrush(centerDot))
                 g.FillEllipse(brush, thumb - 3.5F * u, middle - 3.5F * u, 7 * u, 7 * u);
         }
     }
